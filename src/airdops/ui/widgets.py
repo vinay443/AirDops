@@ -67,7 +67,8 @@ class Label(QLabel):
         self.role = role
         self.setFont(theme.font(size, weight))
         self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        # No WA_TranslucentBackground: a QLabel paints no background anyway, and on a
+        # real desktop that flag made Qt clear the label's area to see-through.
 
     def paintEvent(self, event) -> None:  # noqa: N802
         color = getattr(P(), self.role) if self.isEnabled() else P().tertiary

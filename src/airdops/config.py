@@ -173,6 +173,27 @@ def save_settings(s: Settings) -> None:
         _write_json(settings_path(), asdict(s))
 
 
+def window_path() -> Path:
+    return data_dir() / "window.json"
+
+
+def load_window_pos() -> Optional[tuple[int, int]]:
+    """Where the AirDops window was last placed (screen pixels), if known."""
+    raw = _read_json(window_path())
+    x, y = raw.get("x"), raw.get("y")
+    if isinstance(x, int) and isinstance(y, int) and not isinstance(x, bool) and not isinstance(y, bool):
+        return x, y
+    return None
+
+
+def save_window_pos(x: int, y: int) -> None:
+    try:
+        with _lock:
+            _write_json(window_path(), {"x": int(x), "y": int(y)})
+    except OSError:
+        pass
+
+
 def load_state() -> State:
     with _lock:
         return State.from_dict(_read_json(state_path()))

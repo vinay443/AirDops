@@ -1,14 +1,22 @@
-"""The main popover panel, opened from the tray icon (like macOS Control Center)."""
+"""The main AirDops window.
+
+A normal Windows app window: native title bar, taskbar button, movable, and it
+remembers where you put it. Everything is painted opaque (no see-through
+glass), and it scrolls when the screen is too short to show it all.
+Closing it sends it to the tray, because AirDops has to keep running for the
+audio fix to work; Quit really quits.
+"""
 
 from __future__ import annotations
 
-import time
+import sys
 from typing import Optional, Protocol
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QPainter
+from PySide6.QtCore import QPoint, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
+from .. import config
 from . import art, theme
 from .model import ViewState
 from .widgets import (
@@ -27,8 +35,8 @@ from .widgets import (
 )
 
 CARD_W = 344
-SHADOW = 22
-RADIUS = 16
+MIN_H = 320
+SCREEN_MARGIN = 24  # keep this much of the screen free around the window
 
 
 class Actions(Protocol):
@@ -45,6 +53,7 @@ class Actions(Protocol):
     def open_settings_file(self) -> None: ...
     def restore(self) -> None: ...
     def quit(self) -> None: ...
+    def window_closed(self) -> None: ...
 
 
 def styled_menu(parent: QWidget) -> QMenu:
@@ -90,6 +99,20 @@ class HeroArt(QWidget):
         art.draw_hero(p, QRectF(self.rect()).adjusted(8, 2, -8, -2), self.connected, led=P().green)
 
 
+class _Surface(QWidget):
+    """Opaque window background. Never transparent, so nothing behind shows through."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.fillRect(event.rect(), opaque(P().window))
+
+
+def opaque(c: QColor) -> QColor:
+    c = QColor(c)
+    c.setAlpha(255)
+    return c
+
+
 def section(title: str) -> Label:
     lab = Label(title, 12, QFont.Weight.DemiBold, role="secondary")
     lab.setContentsMargins(16, 0, 0, 0)
@@ -102,29 +125,24 @@ class Panel(QWidget):
         self.actions = actions
         self.state: Optional[ViewState] = None
         self._menu_open = False
-        self._hidden_at = 0.0
-        self._anchor: Optional[QRect] = None
+        self._placed = False
+        self._content_h = 0
+        self._dark_frame: Optional[bool] = None
         self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.Tool
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.NoDropShadowWindowHint
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("AirDops")
         self._build()
-        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade.setDuration(170)
-        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._slide = QPropertyAnimation(self, b"pos", self)
-        self._slide.setDuration(220)
-        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
 
     # ------------------------------------------------------------- build
     def _build(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(SHADOW, SHADOW - 6, SHADOW, SHADOW + 6)
-        card = QWidget()
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = _Surface()
         card.setFixedWidth(CARD_W)
         outer.addWidget(card)
         card_lay = QVBoxLayout(card)
@@ -133,19 +151,16 @@ class Panel(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.scroll.viewport().setAutoFillBackground(False)
         self.scroll.setStyleSheet(
-            "QScrollArea { background: transparent; }"
+            "QScrollArea { background: transparent; border: none; }"
             "QScrollBar:vertical { background: transparent; width: 8px; margin: 12px 2px 12px 0; }"
             "QScrollBar::handle:vertical { background: rgba(128,128,128,0.45); border-radius: 3px; min-height: 30px; }"
             "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
             "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }"
         )
         card_lay.addWidget(self.scroll)
-        content = QWidget()
-        content.setAutoFillBackground(False)
-        content.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        content = _Surface()
         self.scroll.setWidget(content)
         self.content = content
         lay = QVBoxLayout(content)
@@ -289,7 +304,9 @@ class Panel(QWidget):
             sw.toggled.connect(lambda on, n=name: self.actions.set_setting(n, on))
 
         self.card = card
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.setFixedWidth(CARD_W)
+        self.setMinimumHeight(MIN_H)
 
     # ------------------------------------------------------------ menus
     def _exec_menu(self, menu: QMenu, at: QPoint) -> None:
@@ -298,7 +315,6 @@ class Panel(QWidget):
             menu.exec(at)
         finally:
             self._menu_open = False
-            self.activateWindow()
 
     def _open_mic_menu(self, button: PopupButton) -> None:
         st = self.state
@@ -322,7 +338,7 @@ class Panel(QWidget):
         self.boost_label.setText(f"{v:+.0f} dB" if v else "0 dB")
 
     def update_level(self, level: float) -> None:
-        if self.isVisible() and not self.row_level.isHidden():
+        if self.on_screen() and not self.row_level.isHidden():
             self.meter.set_level(level)
 
     def _open_trigger_menu(self, button: PopupButton) -> None:
@@ -383,7 +399,7 @@ class Panel(QWidget):
             self.hint_text.setText("Open the case near your PC, or connect your AirPods in Bluetooth settings.")
             self.bt_button.show()
 
-        self.mode.set_index(0 if st.mode == "game" else 1, animate=not first and self.isVisible())
+        self.mode.set_index(0 if st.mode == "game" else 1, animate=not first and self.on_screen())
         self.mode_caption.setText(st.mode_caption())
 
         game = st.mode == "game"
@@ -414,114 +430,132 @@ class Panel(QWidget):
         self._fit()
         self.update()
 
-    def _fit(self, max_card_h: Optional[int] = None) -> None:
-        """Card as tall as its content, but never taller than the screen allows."""
+    def _fit(self, max_h: Optional[int] = None) -> None:
+        """As tall as the content, but never taller than the screen; scrolls past that."""
         self.content.adjustSize()
-        want = self.content.sizeHint().height()
-        if max_card_h is None:
-            screen = self.screen() or QGuiApplication.primaryScreen()
-            max_card_h = screen.availableGeometry().height() - 2 * SHADOW - 16 if screen else want
-        h = min(want, max_card_h)
-        if h == self.card.height() and self.card.minimumHeight() == h:
+        want = max(MIN_H, self.content.sizeHint().height())
+        if max_h is None:
+            max_h = self._screen_room()
+        if want == self._content_h and max_h == self.maximumHeight():
             return
-        old = self.geometry()
-        self.scroll.setFixedHeight(h)
-        self.card.setFixedHeight(h)
-        self.adjustSize()
-        # While open above a bottom taskbar, grow upwards so the panel never
-        # slides under the taskbar when rows appear or disappear.
-        if self.isVisible() and self._slide.state() != QPropertyAnimation.State.Running:
-            screen = self.screen() or QGuiApplication.primaryScreen()
-            if screen and old.center().y() > screen.availableGeometry().center().y():
-                self.move(old.x(), old.bottom() - self.height() + 1)
+        self._content_h = want
+        cap = max(MIN_H, min(want, max_h))
+        self.setMaximumHeight(cap)
+        # Follow the content (rows appear and disappear) unless it doesn't fit.
+        self.resize(CARD_W, cap)
+        if self._placed and self.isVisible():
+            self._keep_on_screen()
+
+    def _screen_room(self) -> int:
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if not screen:
+            return 4000
+        # Leave room for the title bar Windows adds above the content.
+        return screen.availableGeometry().height() - SCREEN_MARGIN - self._frame_extra()
+
+    def _frame_extra(self) -> int:
+        fg, g = self.frameGeometry(), self.geometry()
+        extra = fg.height() - g.height()
+        return extra if 0 < extra < 120 else 40
 
     # ---------------------------------------------------------- painting
     def paintEvent(self, event) -> None:  # noqa: N802
-        pal = P()
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        card = QRectF(self.card.geometry())
-        # layered soft shadow
-        p.setPen(Qt.PenStyle.NoPen)
-        steps = 16
-        for i in range(steps, 0, -1):
-            a = pal.shadow.alphaF() * (1 - i / steps) ** 2 * 0.22
-            c = QColor(0, 0, 0)
-            c.setAlphaF(a)
-            p.setBrush(c)
-            grow = i * (SHADOW / steps)
-            p.drawRoundedRect(card.adjusted(-grow, -grow + 6, grow, grow + 6), RADIUS + grow, RADIUS + grow)
-        p.setBrush(pal.window)
-        p.setPen(pal.border)
-        p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS, RADIUS)
+        p.fillRect(event.rect(), opaque(P().window))
+
+    def apply_theme(self) -> None:
+        """Repaint after a light/dark switch and match the Windows title bar."""
+        self._dark_frame = None
+        self._title_bar()
+        self.update()
+        for w in self.findChildren(QWidget):
+            w.update()
+
+    def _title_bar(self) -> None:
+        dark = P().dark
+        if sys.platform != "win32" or dark == self._dark_frame:
+            return
+        self._dark_frame = dark
+        try:
+            import ctypes
+
+            value = ctypes.c_int(1 if dark else 0)
+            # DWMWA_USE_IMMERSIVE_DARK_MODE (20 on current Windows, 19 on early Windows 10 builds)
+            for attr in (20, 19):
+                if (
+                    ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                        ctypes.c_void_p(int(self.winId())), attr, ctypes.byref(value), ctypes.sizeof(value)
+                    )
+                    == 0
+                ):
+                    break
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---------------------------------------------------------- showing
-    def toggle_at(self, anchor: Optional[QRect]) -> None:
-        if self.isVisible():
-            self.hide()
-            return
-        # Clicking the tray icon while open first deactivates (hides) the panel;
-        # don't immediately re-open it on that same click.
-        if time.monotonic() - self._hidden_at < 0.35:
-            return
-        self.show_at(anchor)
+    def on_screen(self) -> bool:
+        return self.isVisible() and not self.isMinimized()
 
-    def hideEvent(self, e) -> None:  # noqa: N802
-        self._hidden_at = time.monotonic()
-        super().hideEvent(e)
-
-    def show_at(self, anchor: Optional[QRect]) -> None:
-        self._anchor = anchor
-        ref = anchor.center() if anchor and anchor.isValid() and not anchor.isEmpty() else QCursor.pos()
-        screen = QGuiApplication.screenAt(ref) or QGuiApplication.primaryScreen()
-        self._fit(screen.availableGeometry().height() - 2 * SHADOW - 16)
-        target = self._target_pos(anchor)
-        self.setWindowOpacity(0.0)
-        start = QPoint(target.x(), target.y() + (10 if target.y() > 200 else -10))
-        self.move(start)
-        self.show()
+    def present(self) -> None:
+        """Show the window (or bring it back from the tray/taskbar) and focus it."""
+        self._fit()
+        if not self._placed:
+            self._place()
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self._title_bar()
         self.raise_()
         self.activateWindow()
-        self._fade.stop()
-        self._fade.setStartValue(0.0)
-        self._fade.setEndValue(1.0)
-        self._fade.start()
-        self._slide.stop()
-        self._slide.setStartValue(start)
-        self._slide.setEndValue(target)
-        self._slide.start()
 
-    def _target_pos(self, anchor: Optional[QRect]) -> QPoint:
-        cursor = QCursor.pos()
-        screen = QGuiApplication.screenAt(anchor.center() if anchor and anchor.isValid() else cursor)
-        screen = screen or QGuiApplication.primaryScreen()
+    def _place(self) -> None:
+        self._placed = True
+        saved = config.load_window_pos()
+        if saved is not None:
+            self.move(QPoint(*saved))
+            self._keep_on_screen()
+            return
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
         avail = screen.availableGeometry()
-        full = screen.geometry()
-        w, h = self.width(), self.height()
-        ref = anchor.center() if anchor and anchor.isValid() and not anchor.isEmpty() else cursor
-        x = ref.x() - w // 2
-        # Taskbar edge = where the available area is smaller than the screen.
-        if avail.top() > full.top():
-            y = avail.top() - SHADOW + 14
-        elif avail.left() > full.left():
-            x = avail.left() - SHADOW + 14
-            y = ref.y() - h // 2
-        elif avail.right() < full.right():
-            x = avail.right() - w + SHADOW - 14
-            y = ref.y() - h // 2
-        else:
-            y = avail.bottom() - h + SHADOW - 8
-        x = max(avail.left() - SHADOW + 8, min(x, avail.right() - w + SHADOW - 8))
-        y = max(avail.top() - SHADOW + 8, min(y, avail.bottom() - h + SHADOW))
-        return QPoint(x, y)
+        frame = self.frameGeometry().size()
+        h = self.height() + self._frame_extra()
+        self.move(avail.center().x() - frame.width() // 2, avail.center().y() - h // 2)
+        self._keep_on_screen()
 
-    def event(self, e) -> bool:
-        if e.type() == QEvent.Type.WindowDeactivate and not self._menu_open and self.isVisible():
-            self.hide()
-        return super().event(e)
+    def _keep_on_screen(self) -> None:
+        """Pull the window back if it ended up off every screen (monitor unplugged, resolution change)."""
+        frame = self.frameGeometry()
+        screen = QGuiApplication.screenAt(frame.center()) or QGuiApplication.screenAt(frame.topLeft())
+        screen = screen or self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        title = self._frame_extra()
+        w, h = frame.width(), self.height() + title
+        x = max(avail.left(), min(frame.x(), avail.right() - w + 1))
+        y = max(avail.top(), min(frame.y(), avail.bottom() - h + 1))
+        if (x, y) != (frame.x(), frame.y()):
+            self.move(x, y)
 
-    def keyPressEvent(self, e) -> None:  # noqa: N802
-        if e.key() == Qt.Key.Key_Escape:
-            self.hide()
-        else:
-            super().keyPressEvent(e)
+    def remember_position(self) -> None:
+        if self._placed and not self.isMinimized():
+            pos = self.frameGeometry().topLeft()
+            config.save_window_pos(pos.x(), pos.y())
+
+    def closeEvent(self, e) -> None:  # noqa: N802
+        # The X sends AirDops to the tray; it has to keep running to keep the fix on.
+        self.remember_position()
+        e.ignore()
+        self.hide()
+        self.actions.window_closed()
+
+    def hideEvent(self, e) -> None:  # noqa: N802
+        self.remember_position()
+        super().hideEvent(e)
+
+    def showEvent(self, e) -> None:  # noqa: N802
+        super().showEvent(e)
+        self._title_bar()

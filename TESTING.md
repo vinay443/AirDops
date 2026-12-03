@@ -7,16 +7,18 @@ If anything fails, open the panel, choose **More → Run Diagnostics**, and atta
 
 ## 0. Setup
 - [ ] Download `AirDops-portable.zip` (Releases or the latest Actions run) and unzip it. Optional: install [VB-Cable](https://vb-audio.com/Cable/) and reboot.
-- [ ] Start `AirDops.exe` from the unzipped folder. An "AirDops is running" banner slides in and an AirPods glyph appears in the tray (check the `^` overflow and drag it onto the taskbar).
-- [ ] Run `AirDops.exe` again: no second copy starts; the panel opens instead.
+- [ ] Start `AirDops.exe` from the unzipped folder. The AirDops window opens with its own taskbar button, and an AirPods glyph appears in the tray (check the `^` overflow and drag it onto the taskbar).
+- [ ] Run `AirDops.exe` again: no second copy starts; the existing window comes to the front instead.
 
 ## 0b. Installer
 - [ ] Run `AirDops-Setup.exe`: no admin prompt; it installs, offers "Open AirDops now", and adds *AirDops* to the Start menu.
 - [ ] First launch shows the **Welcome** sheet (it correctly says whether VB-Cable is installed). *Continue* opens the panel.
 
 ## 1. Look and feel
-- [ ] Click the tray icon: the panel fades in just above the tray, with rounded corners and a shadow. Click elsewhere or press Esc to close it.
-- [ ] Switch Windows to dark mode (*Settings → Personalization → Colors*): within a few seconds the panel turns dark, and the tray glyph matches the taskbar.
+- [ ] The window is fully solid (nothing behind it shows through), has a normal Windows title bar, and can be dragged anywhere. Quit and reopen: it comes back in the same place.
+- [ ] Nothing is cut off at the bottom; on a short screen the window scrolls.
+- [ ] Click the window's X: it disappears from the taskbar, a banner says AirDops is still running, and the tray icon stays. Click the tray icon: the window comes back.
+- [ ] Switch Windows to dark mode (*Settings → Personalization → Colors*): within a few seconds the window turns dark (title bar too), and the tray glyph matches the taskbar.
 - [ ] Right-click the tray icon: a rounded quick menu with Game/Call Mode and Quit appears.
 
 ## 2. Connection

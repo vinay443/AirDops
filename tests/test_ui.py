@@ -163,3 +163,83 @@ def test_shell_refreshes_on_engine_events_not_a_fast_timer(app):
         shell.hotkey.unregister()
         shell.panel.hide()
         shell.toast.hide()
+
+
+def test_window_is_a_normal_opaque_app_window(app):
+    """Regression: the old popover was see-through on real desktops (glass effect)."""
+    from PySide6.QtCore import Qt
+
+    from airdops.ui.panel import Panel
+
+    panel = Panel(Recorder())
+    panel.set_state(DISCONNECTED)
+    flags = panel.windowFlags()
+    assert panel.windowType() == Qt.WindowType.Window  # not Tool/Popup: gets a taskbar button
+    assert not flags & Qt.WindowType.FramelessWindowHint  # native title bar, can be moved
+    assert not flags & Qt.WindowType.WindowStaysOnTopHint
+    assert flags & Qt.WindowType.WindowMinimizeButtonHint
+    for w in [panel, *panel.findChildren(QtWidgets.QWidget)]:
+        if isinstance(w, QtWidgets.QMenu):
+            continue
+        assert not w.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground), type(w).__name__
+    # The scrolling content paints its own solid background, even rendered on its own.
+    panel._fit(4000)
+    img = panel.content.grab().toImage()
+    for x in range(0, img.width(), 7):
+        for y in range(0, img.height(), 7):
+            assert img.pixelColor(x, y).alpha() == 255, (x, y)
+
+
+def test_window_fits_short_screens_and_scrolls(app):
+    from airdops.ui.panel import MIN_H, Panel
+
+    panel = Panel(Recorder())
+    panel.set_state(CONNECTED)
+    panel._fit(4000)
+    full = panel.height()
+    assert full >= panel.content.sizeHint().height()
+    panel._fit(500)
+    assert panel.height() == 500 < full  # the rest scrolls
+    panel._fit(100)
+    assert panel.height() == MIN_H
+
+
+def test_close_goes_to_tray_and_position_is_remembered(app, tmp_path, monkeypatch):
+    from airdops import config
+    from airdops.ui.panel import Panel
+
+    monkeypatch.setattr(config, "window_path", lambda: tmp_path / "window.json")
+    rec = Recorder()
+    panel = Panel(rec)
+    panel.set_state(CONNECTED)
+    panel.present()
+    assert panel.isVisible() and panel.on_screen()
+    panel.move(123, 87)
+    app.processEvents()
+    panel.close()  # the X button
+    assert not panel.isVisible()
+    assert ("window_closed",) in rec.calls
+    saved = config.load_window_pos()
+    assert saved is not None
+
+    again = Panel(Recorder())
+    again.set_state(CONNECTED)
+    again.present()
+    # Same place, except pulled up if it wouldn't fit (the test screen is small).
+    assert again.frameGeometry().x() == saved[0]
+    assert again.frameGeometry().y() <= saved[1]
+    again.hide()
+
+
+def test_window_pos_file_is_validated(tmp_path, monkeypatch):
+    from airdops import config
+
+    path = tmp_path / "window.json"
+    monkeypatch.setattr(config, "window_path", lambda: path)
+    assert config.load_window_pos() is None
+    path.write_text('{"x": "a", "y": 3}')
+    assert config.load_window_pos() is None
+    path.write_text('{"x": true, "y": 3}')
+    assert config.load_window_pos() is None
+    config.save_window_pos(10, -20)
+    assert config.load_window_pos() == (10, -20)

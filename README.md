@@ -54,9 +54,12 @@ it if you like stacking.
 
 ## The app
 
-Click the AirPods icon in the system tray to open the panel. It's designed like
-macOS Control Center and iOS Settings, follows Windows light and dark mode, and
-uses the Inter typeface.
+AirDops opens as a normal window with its own taskbar button: drag it wherever
+you like and it remembers the spot. It's designed like iOS Settings, follows
+Windows light and dark mode (title bar included), and uses the Inter typeface.
+Closing the window sends AirDops to the tray, because it has to keep running to
+keep your sound full quality; click the AirPods icon in the tray to bring it
+back, or use *Quit* to stop it and put Windows audio back.
 
 * **Header**: your AirPods, their connection state, and whether they're in your ears.
 * **Battery rings** for left, right and case, with charging indicators (green), and orange/red when low.
@@ -71,7 +74,7 @@ Mode (change or turn it off with `hotkey` in the settings file).
 When your AirPods connect, a banner slides in above the tray, like the
 iPhone pop-up. Low-battery alerts use the same banner. Right-click the tray icon for a quick menu. The tray glyph is
 monochrome and adapts to a light or dark taskbar, with an orange or red dot
-when the battery is low. Launching AirDops again just opens the panel.
+when the battery is low. Launching AirDops again just brings the window to the front.
 
 ## Settings file
 

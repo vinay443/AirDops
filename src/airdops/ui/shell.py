@@ -1,4 +1,4 @@
-"""Qt application shell: tray icon, popover panel, banners, notifications."""
+"""Qt application shell: tray icon, main window, banners, notifications."""
 
 from __future__ import annotations
 
@@ -79,6 +79,7 @@ class Shell:
         self.meter_timer.timeout.connect(self._tick_meter)
         self._banners: list[tuple[str, str]] = []
         self.welcome = None
+        self._told_tray = False
 
         from .hotkey import GlobalHotkey
 
@@ -106,37 +107,44 @@ class Shell:
         self._refresh()
 
     def open_sound(self) -> None:
-        self.panel.hide()
         self.core.open_sound()
 
     def open_bluetooth(self) -> None:
-        self.panel.hide()
         self.core.open_bluetooth()
 
     def open_vbcable(self) -> None:
-        self.panel.hide()
         self.core.open_vbcable()
 
     def diagnostics(self) -> None:
-        self.panel.hide()
         self.core.diagnostics()
         self.toast.popup(self.core.snapshot(), "Running Diagnostics", "The report opens in about 10 seconds", ms=3500)
 
     def open_logs(self) -> None:
-        self.panel.hide()
         self.core.open_logs()
 
     def open_settings_file(self) -> None:
-        self.panel.hide()
         self.core.open_settings_file()
 
     def restore(self) -> None:
         self.core.restore()
 
+    def window_closed(self) -> None:
+        """The window's X was clicked: AirDops keeps running in the tray."""
+        self.meter_timer.stop()
+        if not self._told_tray:
+            self._told_tray = True
+            self.toast.popup(
+                self.core.snapshot(),
+                "AirDops is still running",
+                "It keeps your AirPods sound full quality. Click the tray icon to open it, or Quit to stop.",
+                ms=5000,
+            )
+
     def quit(self) -> None:
         self.hotkey.unregister()
         self.show_listener.stop()
         self.meter_timer.stop()
+        self.panel.remember_position()
         self.panel.hide()
         self.toast.hide()
         self.timer.stop()
@@ -152,16 +160,14 @@ class Shell:
         return icon
 
     def _open_panel(self) -> None:
+        self.toast.hide()
         self.panel.set_state(self.core.snapshot())
-        self.panel.show_at(self.tray.geometry())
+        self.panel.present()
         self._refresh()  # starts the level meter right away if needed
 
     def _on_tray(self, reason) -> None:
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
-            self.toast.hide()
-            self.panel.set_state(self.core.snapshot())
-            self.panel.toggle_at(self.tray.geometry())
-            self._refresh()
+            self._open_panel()
         elif reason == QSystemTrayIcon.ActivationReason.Context:
             self._context_menu()
 
@@ -206,9 +212,7 @@ class Shell:
         if pal is not self._palette:
             self._palette = pal
             widgets.set_palette(pal)
-            self.panel.update()
-            for w in self.panel.findChildren(widgets.QWidget):
-                w.update()
+            self.panel.apply_theme()
             self.toast.update()
         if dark_tb != self._dark_taskbar:
             self._dark_taskbar = dark_tb
@@ -223,7 +227,7 @@ class Shell:
         if last is None or st != last:
             self.tray.setToolTip(self._tooltip(st))
             if self.panel.isVisible():
-                self.panel.set_state(st)
+                self.panel.set_state(st)  # also while minimized, so it's current when restored
 
         # "Connected" banner, like an iPhone. Wait briefly for the battery level.
         now = time.monotonic()
@@ -234,7 +238,7 @@ class Shell:
             self._toast_due = None
         if self._toast_due is not None and (st.battery_known or now >= self._toast_due):
             self._toast_due = None
-            if not self.panel.isVisible():
+            if not self.panel.isActiveWindow():
                 self.toast.popup(st)
 
         # Alerts use the same Apple-style banner, one at a time.
@@ -243,7 +247,7 @@ class Shell:
             title, msg = self._banners.pop(0)
             self.toast.popup(st, title, msg, ms=6000)
         # The 50 ms level meter only runs while it is on screen.
-        want_meter = self.panel.isVisible() and st.ns_active
+        want_meter = self.panel.on_screen() and st.ns_active
         if want_meter != self.meter_timer.isActive():
             if want_meter:
                 self.meter_timer.start()
@@ -265,7 +269,7 @@ class Shell:
         return line
 
     def _tick_meter(self) -> None:
-        if not self.panel.isVisible():
+        if not self.panel.on_screen():
             self.meter_timer.stop()
             return
         try:
@@ -314,9 +318,7 @@ class Shell:
         if not getattr(self.core.settings, "onboarded", True):
             QTimer.singleShot(500, self._show_welcome)
         elif not self.background:
-            running = ViewState(name="AirDops is running", mode=self.core.settings.mode)
-            QTimer.singleShot(
-                900, lambda: self.toast.popup(running, "AirDops is running", "Click the AirPods icon in the tray")
-            )
+            # Started by hand: open the window. ("Open at Login" starts quietly in the tray.)
+            QTimer.singleShot(0, self._open_panel)
         log.info("UI started")
         return self.app.exec()
