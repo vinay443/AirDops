@@ -15,8 +15,9 @@ from collections import deque
 from typing import Callable, Optional
 
 from . import __version__, config, startup
-from .audio.router import CALL, GAME
+from .audio.router import CALL, MEDIA, MODES
 from .ble.advert import PodsStatus, family
+from .ble.casecache import CaseCache, age_text
 from .controller import Controller
 from .earsense import PAUSE, RESUME, EarDetector
 from .ui.model import ViewState
@@ -59,8 +60,11 @@ def pipeline_factory(mic_name: str, cable_name: str, voice_gate: bool, gain_db: 
 
 def make_controller(settings: config.Settings, state: config.State, notify=lambda t, m: None) -> Controller:
     from .audio import ducking
+    from .audio.spatial import WinSpatial
 
-    return Controller(settings, state, _WinAudio(), ducking, pipeline_factory, config.save_state, notify=notify)
+    return Controller(
+        settings, state, _WinAudio(), ducking, pipeline_factory, config.save_state, notify=notify, spatial=WinSpatial()
+    )
 
 
 def _open(target: str) -> None:
@@ -79,6 +83,7 @@ class Core:
         self.monitor = BatteryMonitor(self._on_pods, self.settings.ble_min_rssi)
         self.pods: Optional[PodsStatus] = None
         self.pods_at = 0.0
+        self.case = CaseCache(config.load_case, config.save_case)
         self._paused_apps: list[str] = []
         self._low_warned: set[str] = set()
         self._last_notified: dict[str, float] = {}
@@ -175,12 +180,24 @@ class Core:
             return self.pods
         return None
 
+    def _case_view(self, pods: Optional[PodsStatus]) -> tuple[Optional[int], bool, str]:
+        """(level, charging, "12 min ago" or "" when live) for the case tile."""
+        if pods is None or pods.single_unit:
+            return None, False, ""
+        reading = self.case.for_model(pods.model_id)
+        if reading is None:
+            return pods.case_battery, pods.case_charging, ""
+        if self.case.is_fresh(reading):
+            return reading.level, reading.charging, ""
+        return reading.level, reading.charging, age_text(self.case.age(reading))
+
     def snapshot(self) -> ViewState:
         st = self.controller.status
         pods = self._pods_fresh() if st.connected else None
         s = self.settings
-        # Prefer the name the user gave their AirPods ("Vinay's AirPods Pro"), like Apple does.
+        # Prefer the name the user gave their AirPods ("Sam's AirPods Pro"), like Apple does.
         name = st.device_name or (pods.model_name if pods else "") or "AirPods"
+        case, case_charging, case_seen = self._case_view(pods)
         return ViewState(
             connected=st.connected,
             name=name,
@@ -189,10 +206,11 @@ class Core:
             single_unit=bool(pods and pods.single_unit),
             left=pods.left_battery if pods else None,
             right=pods.right_battery if pods else None,
-            case=pods.case_battery if pods else None,
+            case=case,
+            case_seen=case_seen,
             left_charging=bool(pods and pods.left_charging),
             right_charging=bool(pods and pods.right_charging),
-            case_charging=bool(pods and pods.case_charging),
+            case_charging=case_charging,
             left_in_ear=bool(pods and pods.left_in_ear),
             right_in_ear=bool(pods and pods.right_in_ear),
             mic_name=st.mic_name,
@@ -208,6 +226,8 @@ class Core:
             auto_pause_trigger=s.auto_pause_trigger,
             hotkey=s.hotkey,
             prevent_ducking=s.prevent_ducking,
+            spatial_sound=s.spatial_sound,
+            spatial=st.spatial,
             auto_pause=s.auto_pause,
             battery_notifications=s.battery_notifications,
             start_with_windows=self._startup_enabled,
@@ -221,7 +241,7 @@ class Core:
         self._wake.set()
 
     def set_mode(self, mode: str) -> None:
-        self.controller.set_mode(mode if mode in (GAME, CALL) else GAME)
+        self.controller.set_mode(mode if mode in MODES else MEDIA)
         config.save_settings(self.settings)
         self._wake.set()
 
@@ -255,8 +275,10 @@ class Core:
         config.save_settings(self.settings)
         self.set_setting("start_with_windows", open_at_login)
 
-    def toggle_mode(self) -> str:
-        new = CALL if self.settings.mode == GAME else GAME
+    def cycle_mode(self) -> str:
+        """Media -> Game -> Call -> Media (the global hotkey)."""
+        i = MODES.index(self.settings.mode) if self.settings.mode in MODES else -1
+        new = MODES[(i + 1) % len(MODES)]
         self.set_mode(new)
         return new
 
@@ -312,6 +334,8 @@ class Core:
     def _on_pods(self, pods: PodsStatus, now: float) -> None:
         """Called on the BLE thread for every accepted AirPods broadcast."""
         changed = pods != self.pods or self._pods_fresh() is None
+        if self.case.update(pods):
+            changed = True
         self.pods = pods
         self.pods_at = time.monotonic()
         if changed:

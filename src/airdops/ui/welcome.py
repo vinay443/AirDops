@@ -1,18 +1,19 @@
-"""First-run welcome sheet (like a macOS app's "What's New" / onboarding)."""
+"""First-run welcome sheet (like a macOS app's "What's New" / onboarding).
+
+A normal, fully opaque window with the Windows title bar, like the main window.
+"""
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from . import art
+from . import art, native
 from .widgets import Badge, Group, Label, P, PrimaryButton, Row, Switch, TextButton
 
-SHADOW = 26
-RADIUS = 18
 WIDTH = 440
 _PAD = 34
 _TEXT_W = WIDTH - 2 * _PAD - 34 - 14
@@ -50,15 +51,17 @@ class Welcome(QWidget):
     ) -> None:
         super().__init__(None)
         self._on_done = on_done
-        self._drag: Optional[QPoint] = None
+        self._done = False
         self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window | Qt.WindowType.NoDropShadowWindowHint
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowCloseButtonHint
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("Welcome to AirDops")
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(SHADOW, SHADOW - 8, SHADOW, SHADOW + 8)
+        outer.setContentsMargins(0, 0, 0, 0)
         card = QWidget()
         card.setFixedWidth(WIDTH)
         outer.addWidget(card)
@@ -88,8 +91,9 @@ class Welcome(QWidget):
 
         f1 = _Feature(
             Badge("green", "buds"),
-            "Stereo that stays stereo",
-            "AirDops stops games and chat apps from switching your AirPods into low-quality call mode.",
+            "Media, Game and Call modes",
+            "Media and Game keep your AirPods in full-quality stereo: no app can switch them into "
+            "low-quality call mode. Call uses the AirPods mic when you want it.",
         )
         f2 = _Feature(
             Badge("accent", "mic"),
@@ -133,55 +137,32 @@ class Welcome(QWidget):
         foot.setFixedHeight(foot.heightForWidth(WIDTH - 2 * _PAD))
         lay.addWidget(foot)
 
-        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade.setDuration(260)
-        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-
     def _finish(self) -> None:
+        if self._done:
+            return
+        self._done = True
         self.hide()
         self._on_done(self.sw_login.isChecked())
 
     def present(self) -> None:
         self.adjustSize()
         screen = QGuiApplication.primaryScreen().availableGeometry()
-        self.move(screen.center() - self.rect().center())
-        self.setWindowOpacity(0.0)
+        title_bar = 32  # the frame isn't known until shown
+        self.move(screen.center().x() - self.width() // 2, screen.center().y() - (self.height() + title_bar) // 2)
         self.show()
+        native.dark_title_bar(self, P().dark)
         self.raise_()
         self.activateWindow()
-        self._fade.setStartValue(0.0)
-        self._fade.setEndValue(1.0)
-        self._fade.start()
 
-    # frameless: drag anywhere on the card
-    def mousePressEvent(self, e) -> None:  # noqa: N802
-        if e.button() == Qt.MouseButton.LeftButton:
-            self._drag = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
-
-    def mouseMoveEvent(self, e) -> None:  # noqa: N802
-        if self._drag is not None:
-            self.move(e.globalPosition().toPoint() - self._drag)
-
-    def mouseReleaseEvent(self, e) -> None:  # noqa: N802
-        self._drag = None
+    def closeEvent(self, e) -> None:  # noqa: N802
+        # The title bar's X is the same as Continue.
+        e.accept()
+        self._finish()
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
         if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
             self._finish()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        pal = P()
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        card = QRectF(self.card.geometry())
-        p.setPen(Qt.PenStyle.NoPen)
-        steps = 18
-        for i in range(steps, 0, -1):
-            c = QColor(0, 0, 0)
-            c.setAlphaF(pal.shadow.alphaF() * (1 - i / steps) ** 2 * 0.22)
-            p.setBrush(c)
-            grow = i * (SHADOW / steps)
-            p.drawRoundedRect(card.adjusted(-grow, -grow + 8, grow, grow + 8), RADIUS + grow, RADIUS + grow)
-        p.setBrush(pal.window)
-        p.setPen(pal.border)
-        p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS, RADIUS)
+        p.fillRect(event.rect(), P().window)

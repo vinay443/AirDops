@@ -12,7 +12,7 @@ from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from . import art, theme, widgets
-from .model import ViewState
+from .model import MODE_BANNERS, MODE_LABELS, ViewState
 from .panel import Panel, styled_menu
 from .toast import Toast
 
@@ -186,17 +186,17 @@ class Shell:
                 for label, v in (("L", st.left), ("R", st.right), ("Case", st.case)):
                     if v is not None:
                         parts.append(f"{label} {v}%")
+                if st.case is not None and st.case_seen:
+                    parts[-1] += f" ({st.case_seen})"
             b = m.addAction("   ".join(parts))
             b.setEnabled(False)
         m.addSeparator()
         m.addAction("Open AirDops", self._open_panel)
         m.addSeparator()
-        g = m.addAction("Game Mode", lambda: self.set_mode("game"))
-        g.setCheckable(True)
-        g.setChecked(st.mode == "game")
-        c = m.addAction("Call Mode", lambda: self.set_mode("call"))
-        c.setCheckable(True)
-        c.setChecked(st.mode == "call")
+        for key, label in MODE_LABELS.items():
+            a = m.addAction(label, lambda k=key: self.set_mode(k))
+            a.setCheckable(True)
+            a.setChecked(st.mode == key)
         m.addSeparator()
         m.addAction("Quit AirDops", self.quit)
         m.exec(QCursor.pos())
@@ -259,12 +259,14 @@ class Shell:
     def _tooltip(st: ViewState) -> str:
         if not st.connected:
             return "AirDops — AirPods not connected"
-        line = f"{st.name} — {'Game' if st.mode == 'game' else 'Call'} Mode"
+        line = f"{st.name} — {st.mode_label}"
         if st.battery_known:
             if st.single_unit:
                 line += f"\nBattery {st.left}%"
             else:
                 bits = [f"L {st.left}%" if st.left is not None else "", f"R {st.right}%" if st.right is not None else ""]
+                if st.case is not None:
+                    bits.append(f"Case {st.case}%" + (f" ({st.case_seen})" if st.case_seen else ""))
                 line += "\n" + "  ".join(b for b in bits if b)
         return line
 
@@ -278,14 +280,9 @@ class Shell:
             self.meter_timer.stop()
 
     def _on_hotkey(self) -> None:
-        mode = self.core.toggle_mode()
+        mode = self.core.cycle_mode()
         st = self.core.snapshot()
-        self.toast.popup(
-            st,
-            "Game Mode" if mode == "game" else "Call Mode",
-            "Full-quality sound · laptop mic" if mode == "game" else "Using the AirPods microphone",
-            ms=2200,
-        )
+        self.toast.popup(st, MODE_LABELS[mode], MODE_BANNERS[mode], ms=2200)
         self._refresh()
 
     def _show_welcome(self, waited: float = 0.0) -> None:

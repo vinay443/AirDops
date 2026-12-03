@@ -9,7 +9,6 @@ audio fix to work; Quit really quits.
 
 from __future__ import annotations
 
-import sys
 from typing import Optional, Protocol
 
 from PySide6.QtCore import QPoint, QRectF, Qt
@@ -17,8 +16,10 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from .. import config
-from . import art, theme
+from . import art, native, theme
 from .model import ViewState
+
+MODES = ("media", "game", "call")  # segment order
 from .widgets import (
     BatteryTile,
     Group,
@@ -57,13 +58,15 @@ class Actions(Protocol):
 
 
 def styled_menu(parent: QWidget) -> QMenu:
-    """A QMenu that looks like a macOS context menu (rounded, padded, accent hover)."""
+    """A QMenu that looks like a macOS context menu (padded, accent hover).
+
+    Opaque; Windows 11 rounds its corners (no see-through window).
+    """
     pal = P()
     m = QMenu(parent)
-    m.setWindowFlags(m.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
-    m.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     m.setFont(theme.font(13))
-    bg = pal.group.name(QColor.NameFormat.HexArgb) if not pal.dark else QColor("#2C2C2E").name()
+    m.aboutToShow.connect(lambda: native.round_corners(m))
+    bg = opaque(pal.group).name() if not pal.dark else QColor("#2C2C2E").name()
     fg = pal.label.name(QColor.NameFormat.HexArgb)
     dis = pal.tertiary.name(QColor.NameFormat.HexArgb)
     sep = pal.separator.name(QColor.NameFormat.HexArgb)
@@ -71,7 +74,7 @@ def styled_menu(parent: QWidget) -> QMenu:
     acc = pal.accent.name()
     m.setStyleSheet(
         f"""
-        QMenu {{ background: {bg}; border: 1px solid {border}; border-radius: 10px; padding: 5px; color: {fg}; }}
+        QMenu {{ background: {bg}; border: 1px solid {border}; padding: 5px; color: {fg}; }}
         QMenu::item {{ padding: 6px 22px 6px 24px; border-radius: 6px; margin: 0px; }}
         QMenu::item:selected {{ background: {acc}; color: white; }}
         QMenu::item:disabled {{ color: {dis}; }}
@@ -196,7 +199,7 @@ class Panel(QWidget):
         self.t_right = BatteryTile("right", "Right")
         self.t_case = BatteryTile("case", "Case")
         for t in (self.t_left, self.t_right, self.t_case):
-            bl.addWidget(t)
+            bl.addWidget(t, 0, Qt.AlignmentFlag.AlignTop)
         bl.addStretch(1)
         lay.addWidget(self.batteries)
 
@@ -215,8 +218,9 @@ class Panel(QWidget):
         lay.addSpacing(10)
 
         # mode
-        self.mode = Segmented(["Game Mode", "Call Mode"])
-        self.mode.changed.connect(lambda i: self.actions.set_mode("game" if i == 0 else "call"))
+        self.mode = Segmented(["Media", "Game", "Call"])
+        self.mode.setAccessibleName("Audio mode")
+        self.mode.changed.connect(lambda i: self.actions.set_mode(MODES[i]))
         mode_wrap = QHBoxLayout()
         mode_wrap.setContentsMargins(2, 0, 2, 0)
         mode_wrap.addWidget(self.mode)
@@ -262,12 +266,25 @@ class Panel(QWidget):
         lay.addWidget(self.cable_link, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addSpacing(8)
 
-        # sound & airpods
-        lay.addWidget(section("Sound & AirPods"))
+        # game mode extras
+        lay.addWidget(section("Game Mode"))
+        lay.addSpacing(6)
+        g3 = Group()
+        self.sw_duck = Switch()
+        self.row_duck = g3.add(Row("Keep Game Volume", "No ducking during voice chat", self.sw_duck))
+        self.sw_spatial = Switch()
+        self.row_spatial = g3.add(Row("Spatial Sound", "Windows Sonic · wider soundstage", self.sw_spatial))
+        lay.addWidget(g3)
+        self.spatial_link = TextButton("Turn on Windows Sonic in Sound Settings", size=11.5)
+        self.spatial_link.clicked.connect(self.actions.open_sound)
+        lay.addSpacing(2)
+        lay.addWidget(self.spatial_link, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addSpacing(8)
+
+        # general
+        lay.addWidget(section("AirPods & App"))
         lay.addSpacing(6)
         g2 = Group()
-        self.sw_duck = Switch()
-        g2.add(Row("Keep Game Volume", "No ducking during voice chat", self.sw_duck))
         self.sw_ear = Switch()
         g2.add(Row("Automatic Ear Detection", "Pauses when an AirPod comes out", self.sw_ear))
         self.trigger_button = PopupButton(self._open_trigger_menu)
@@ -297,6 +314,7 @@ class Panel(QWidget):
             (self.sw_ns, "noise_suppression"),
             (self.sw_gate, "voice_gate"),
             (self.sw_duck, "prevent_ducking"),
+            (self.sw_spatial, "spatial_sound"),
             (self.sw_ear, "auto_pause"),
             (self.sw_batt, "battery_notifications"),
             (self.sw_login, "start_with_windows"),
@@ -356,7 +374,7 @@ class Panel(QWidget):
         m.addAction("Bluetooth Settings…", self.actions.open_bluetooth)
         m.addAction("Sound Settings…", self.actions.open_sound)
         if self.state and self.state.hotkey:
-            hk = m.addAction(f"Switch Game/Call Mode:  {self.state.hotkey}")
+            hk = m.addAction(f"Next Mode (Media, Game, Call):  {self.state.hotkey}")
             hk.setEnabled(False)
         m.addSeparator()
         m.addAction("Run Diagnostics", self.actions.diagnostics)
@@ -391,7 +409,7 @@ class Panel(QWidget):
                 self.t_case.show()
             self.t_left.set_value(st.left, st.left_charging)
             self.t_right.set_value(st.right, st.right_charging)
-            self.t_case.set_value(st.case, st.case_charging)
+            self.t_case.set_value(st.case, st.case_charging, st.case_seen)
         elif st.connected:
             self.hint_text.setText("Battery levels appear when your AirPods are out of the case nearby.")
             self.bt_button.hide()
@@ -399,7 +417,7 @@ class Panel(QWidget):
             self.hint_text.setText("Open the case near your PC, or connect your AirPods in Bluetooth settings.")
             self.bt_button.show()
 
-        self.mode.set_index(0 if st.mode == "game" else 1, animate=not first and self.on_screen())
+        self.mode.set_index(MODES.index(st.mode) if st.mode in MODES else 0, animate=not first and self.on_screen())
         self.mode_caption.setText(st.mode_caption())
 
         game = st.mode == "game"
@@ -421,6 +439,10 @@ class Panel(QWidget):
         self.row_gate.setEnabled(game and st.cable_installed and st.noise_suppression)
         self.cable_link.setVisible(not st.cable_installed)
         self.sw_duck.setChecked(st.prevent_ducking)
+        self.sw_spatial.setChecked(st.spatial_sound)
+        self.row_spatial.setEnabled(st.spatial != "unsupported")
+        self.row_spatial.set_subtitle(st.spatial_subtitle())
+        self.spatial_link.setVisible(st.spatial == "denied")
         self.sw_ear.setChecked(st.auto_pause)
         self.row_trigger.setVisible(st.auto_pause)
         self.trigger_button.setText("Either AirPod Is Removed" if st.auto_pause_trigger == "one" else "Both Are Removed")
@@ -473,24 +495,10 @@ class Panel(QWidget):
 
     def _title_bar(self) -> None:
         dark = P().dark
-        if sys.platform != "win32" or dark == self._dark_frame:
+        if dark == self._dark_frame:
             return
         self._dark_frame = dark
-        try:
-            import ctypes
-
-            value = ctypes.c_int(1 if dark else 0)
-            # DWMWA_USE_IMMERSIVE_DARK_MODE (20 on current Windows, 19 on early Windows 10 builds)
-            for attr in (20, 19):
-                if (
-                    ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                        ctypes.c_void_p(int(self.winId())), attr, ctypes.byref(value), ctypes.sizeof(value)
-                    )
-                    == 0
-                ):
-                    break
-        except Exception:  # noqa: BLE001
-            pass
+        native.dark_title_bar(self, dark)
 
     # ---------------------------------------------------------- showing
     def on_screen(self) -> bool:

@@ -13,10 +13,12 @@ and only while your AirPods are connected:
 
 | | What AirDops does |
 |---|---|
+| 🎵 **Three modes** | **Media** (best sound for music and movies, nothing extra running), **Game** (full quality + laptop mic + extras) and **Call** (AirPods mic). |
 | 🎧 **Full-quality game audio** | Keeps the AirPods in stereo mode by blocking their hands-free mic, so no game, Discord or Teams can drag them into call mode. |
 | 🎙️ **A clean mic instead** | Switches your default mic to the laptop mic, with optional **AI noise suppression** (RNNoise) that removes keyboard clicks, fan and room noise before Discord hears you. |
 | 🔊 **No volume ducking** | Stops Windows turning your game down by 80% whenever voice chat opens, and restores your setting afterwards. |
-| 🔋 **Battery levels** | Left, right and case battery plus charging state in the tray, read from the same Bluetooth LE broadcast iPhones use. Low-battery alerts. |
+| 🔋 **Battery levels** | Left, right and case battery plus charging state in the tray, read from the same Bluetooth LE broadcast iPhones use. The case level is remembered after you take the buds out ("12 min ago"). Low-battery alerts. |
+| 🌐 **Spatial sound** | Optional Windows Sonic for the AirPods in Game mode, for a wider soundstage; undone when you leave Game mode or quit. |
 | 👂 **Ear detection** | Take a bud out and media pauses; put it back and it resumes, like on a Mac. |
 | 📞 **Call mode** | One click to use the AirPods mic when you actually want it (e.g. walking away from the desk). |
 | ↩️ **Undo everything** | Disconnect or quit and your normal Windows audio setup comes back. Crash-safe: changes are tracked on disk and undone next start. |
@@ -62,14 +64,42 @@ keep your sound full quality; click the AirPods icon in the tray to bring it
 back, or use *Quit* to stop it and put Windows audio back.
 
 * **Header**: your AirPods, their connection state, and whether they're in your ears.
-* **Battery rings** for left, right and case, with charging indicators (green), and orange/red when low.
-* **Game Mode / Call Mode** segmented control.
+* **Battery rings** for left, right and case, with charging indicators (green), and orange/red when low. The AirPods only report the case level while a bud is inside it, so after you take them out the case ring stays, dimmed, with when it was last seen.
+* **Media / Game / Call** segmented control (see *The three modes* below).
 * **Microphone**: pick the input. While noise suppression runs you also get a live **Input Level** meter and a **Mic Boost** slider, plus *Noise Suppression* and *Voice Gate* switches.
-* **Sound & AirPods**: *Keep Game Volume* (no ducking), *Automatic Ear Detection* (pause when either or both AirPods come out), *Low Battery Alerts*, *Open at Login*.
+* **Game Mode**: *Keep Game Volume* (no ducking) and *Spatial Sound* (Windows Sonic).
+* **AirPods & App**: *Automatic Ear Detection* (pause when either or both AirPods come out), *Low Battery Alerts*, *Open at Login*.
 * **More**: Bluetooth settings, diagnostics, logs, the settings file, *Restore Windows Audio Settings*.
 
-Press **Ctrl+Alt+M** anywhere, even in a game, to flip between Game and Call
-Mode (change or turn it off with `hotkey` in the settings file).
+Press **Ctrl+Alt+M** anywhere, even in a game, to go to the next mode:
+Media → Game → Call → Media (change or turn it off with `hotkey` in the settings file).
+
+### The three modes
+
+On Windows the AirPods' Bluetooth sound is the same AAC stereo stream whenever
+their mic is off, so Media and Game sound the same out of the box. The
+difference is what AirDops runs around it:
+
+| | Media (default) | Game | Call |
+|---|---|---|---|
+| AirPods sound | Full-quality stereo | Full-quality stereo | Call quality while the mic is in use |
+| AirPods mic | Off (blocked) | Off (blocked) | On, and the default mic |
+| Default mic | Whatever it was before AirDops | Laptop mic (or VB-Cable with noise suppression) | AirPods |
+| Noise suppression | Not running | Optional (RNNoise + VB-Cable) | Not running |
+| Volume ducking | Windows' own setting | Off (*Keep Game Volume*) | Windows' own setting |
+| Spatial sound | Your own setting | Optional Windows Sonic | Your own setting |
+
+**"More range" in Game mode.** What a Windows app can and can't do:
+* *Wider soundstage*: yes, the *Spatial Sound* switch turns on Windows Sonic
+  for the AirPods (no admin rights needed) and puts your setting back when you
+  leave Game mode or quit.
+* *Louder than Windows' maximum, or an equaliser*: not without a virtual audio
+  driver processing all sound, which AirDops doesn't install. The AirPods
+  already get the full AAC stream at 100% volume.
+* *Bluetooth distance*: an app can't change the radio's power. On laptops
+  where Wi-Fi and Bluetooth share one card and antenna (most of them), using
+  5 GHz Wi-Fi instead of 2.4 GHz and keeping a clear line of sight noticeably
+  reduces dropouts.
 
 When your AirPods connect, a banner slides in above the tray, like the
 iPhone pop-up. Low-battery alerts use the same banner. Right-click the tray icon for a quick menu. The tray glyph is
@@ -83,11 +113,13 @@ when the battery is low. Launching AirDops again just brings the window to the f
 | Key | Default | Meaning |
 |---|---|---|
 | `device_keywords` | `["AirPods"]` | Text that identifies your earbuds in Windows device names. Works with Beats too, e.g. `["AirPods", "Beats"]`. |
+| `mode` | `"media"` | `"media"`, `"game"` or `"call"`. New installs start in Media; existing `"game"`/`"call"` settings are kept. |
 | `preferred_mic` | `""` | Part of the name of the mic to use in Game mode (e.g. `"Yeti"`). Empty = laptop mic. |
 | `mic_gain_db` | `0` | Extra mic boost after noise suppression (-12 to +24). |
 | `auto_pause_trigger` | `"one"` | `"one"`: pause when either bud comes out. `"both"`: only when both do. |
 | `low_battery_percent` | `20` | Notification threshold. |
-| `hotkey` | `"Ctrl+Alt+M"` | Global shortcut for Game/Call Mode, e.g. `"Ctrl+Shift+F9"`; `""` turns it off. Needs Ctrl, Alt or Win. |
+| `spatial_sound` | `false` | Turn on Windows Sonic for the AirPods while in Game mode. |
+| `hotkey` | `"Ctrl+Alt+M"` | Global shortcut that cycles Media → Game → Call, e.g. `"Ctrl+Shift+F9"`; `""` turns it off. Needs Ctrl, Alt or Win. |
 | `ble_min_rssi` | `-70` | Ignore weaker AirPods broadcasts (filters out other people's AirPods). Use `-80` if battery never shows. |
 
 ## What AirPods Pro features can and can't work on Windows
@@ -100,7 +132,8 @@ switch Noise Cancellation ↔ Transparency, stem press for play/pause/skip, and
 swipe for volume on Pro 2.
 
 ❌ Not possible from a Windows app: Apple's two-way AAC-ELD codec, changing
-ANC mode from the PC, Spatial Audio / head tracking, automatic switching
+ANC mode from the PC, Apple's Spatial Audio / head tracking (Windows Sonic is
+Microsoft's own virtual surround, not Apple's), automatic switching
 between Apple devices, Conversation Awareness and firmware updates. These rely
 on Apple's private protocol, which Windows' Bluetooth stack doesn't expose to
 apps.
@@ -144,6 +177,9 @@ See [TESTING.md](TESTING.md) for a 15-minute checklist with real AirPods.
   hands-free device. Try running AirDops once as administrator, or do it permanently by
   hand: *Control Panel → Hardware and Sound → Devices and Printers → right-click
   AirPods → Properties → Services → untick "Handsfree Telephony"*.
+* **Case shows "–"**: the AirPods only report the case level while a bud is
+  in it. Put one bud in the open case for a few seconds; AirDops then keeps
+  showing the level after you take it out.
 * **Battery never shows**: open the case near the PC, check Bluetooth is on,
   try `ble_min_rssi: -80`.
 * **Undo everything**: *More → Restore Windows Audio Settings*, or quit
@@ -174,13 +210,15 @@ Tests: `pip install -r requirements-dev.txt` then `python -m pytest`.
 ```
 src/airdops/
   core.py              engine: worker thread, BLE monitor, ear detection, actions
-  controller.py        Game / Call mode state machine, undo tracking (tested with fakes)
+  controller.py        Media / Game / Call mode state machine, undo tracking (tested with fakes)
   audio/router.py      which endpoint is which (pure logic, tested)
   audio/endpoints.py   Windows Core Audio COM: list / set default / enable-disable
   audio/ducking.py     the "communications ducking" registry preference
   denoise/             RNNoise binding + realtime WASAPI pipeline + voice gate
   ble/advert.py        AirPods BLE proximity-message parser (tested)
   ble/scanner.py       background bleak scanner, nearest-AirPods filter
+  ble/casecache.py     remembers the last case battery level (tested)
+  audio/spatial.py     Windows Sonic on/off through WinRT
   earsense.py          in-ear -> pause/resume decisions (tested)
   media.py             Windows media-session pause/resume
   ui/                  Qt (PySide6) interface: panel, banner, tray, vector artwork

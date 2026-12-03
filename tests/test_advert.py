@@ -55,3 +55,39 @@ def test_family():
     assert family("AirPods Pro 2 (USB-C)") == "pro"
     assert family("AirPods Max") == "max"
     assert family("AirPods 4 (ANC)") == "airpods"
+
+
+# Real adverts captured from AirPods Pro 2 (USB-C) with the left bud in the
+# open case and the right bud in an ear (bytes 0-9; the encrypted rest is zeros).
+LEFT_IN_CASE = bytes.fromhex("07190124207399983100") + bytes(17)
+RIGHT_IN_EAR = bytes.fromhex("07190124201399af1100") + bytes(17)
+BOTH_IN_EARS = bytes.fromhex("07190124200b998f1100") + bytes(17)
+
+
+def test_in_case_bud_reports_case_level():
+    s = parse_proximity(LEFT_IN_CASE)
+    assert s.model_name == "AirPods Pro 2 (USB-C)"
+    assert s.case_battery == 80
+    assert (s.left_battery, s.right_battery) == (90, 90)
+    assert s.left_charging and not s.right_charging
+    assert s.left_in_case and not s.right_in_case
+
+
+def test_in_case_bud_mirrors_in_ear_bits():
+    # The left bud sits in the case; only the right one is in an ear.
+    s = parse_proximity(LEFT_IN_CASE)
+    assert not s.left_in_ear and s.right_in_ear
+
+
+def test_bud_in_ear_reports_case_unknown_but_agrees_on_the_rest():
+    s = parse_proximity(RIGHT_IN_EAR)
+    assert s.case_battery is None
+    assert s.left_charging and not s.right_charging
+    assert not s.left_in_ear and s.right_in_ear
+    assert not s.left_in_case and not s.right_in_case
+
+
+def test_both_in_ears_after_taking_bud_out():
+    s = parse_proximity(BOTH_IN_EARS)
+    assert s.case_battery is None
+    assert s.left_in_ear and s.right_in_ear

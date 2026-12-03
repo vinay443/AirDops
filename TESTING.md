@@ -16,14 +16,16 @@ If anything fails, open the panel, choose **More → Run Diagnostics**, and atta
 
 ## 1. Look and feel
 - [ ] The window is fully solid (nothing behind it shows through), has a normal Windows title bar, and can be dragged anywhere. Quit and reopen: it comes back in the same place.
+- [ ] The welcome sheet, the banners and the tray menu are solid too (no see-through glass, no fading).
 - [ ] Nothing is cut off at the bottom; on a short screen the window scrolls.
 - [ ] Click the window's X: it disappears from the taskbar, a banner says AirDops is still running, and the tray icon stays. Click the tray icon: the window comes back.
 - [ ] Switch Windows to dark mode (*Settings → Personalization → Colors*): within a few seconds the window turns dark (title bar too), and the tray glyph matches the taskbar.
-- [ ] Right-click the tray icon: a rounded quick menu with Game/Call Mode and Quit appears.
+- [ ] Right-click the tray icon: a quick menu with Media, Game and Call Mode and Quit appears.
 
 ## 2. Connection
-- [ ] Connect the AirPods: a "AirPods Pro … Connected · Game Mode" banner appears, and the tray glyph turns solid.
-- [ ] The panel shows the name, a green "Connected" dot, and battery rings for left, right and case within about 10 s (open the lid if the case shows "–").
+- [ ] Connect the AirPods: a "AirPods Pro … Connected · Media Mode" banner appears (or your last mode), and the tray glyph turns solid.
+- [ ] The panel shows the name, a green "Connected" dot, and battery rings for left, right and case within about 10 s.
+- [ ] Case battery: put one bud in the open case for ~10 s. The case ring shows its level. Take the bud out: the case ring stays, dimmed, with "just now" under it, later "N min ago". Quit and reopen AirDops: it's still there.
 - [ ] Put the AirPods away: within about 2 s the panel says "Not Connected" with a *Bluetooth Settings…* link.
 
 ## 3. The main fix: game audio stays full quality
@@ -45,16 +47,20 @@ If anything fails, open the panel, choose **More → Run Diagnostics**, and atta
 
 ## 5b. Mic meter, boost and hotkey
 - [ ] With noise suppression on, the panel shows **Input Level** bars that move when you talk, and a **Mic Boost** slider; raising it makes you louder in the Discord mic test.
-- [ ] In a game, press **Ctrl+Alt+M**: a "Call Mode" banner appears and the mode switches; press it again to go back to Game Mode.
+- [ ] In a game, press **Ctrl+Alt+M**: a banner names the next mode (Media → Game → Call → Media) and the mode switches.
+
+## 5c. Media Mode and Spatial Sound
+- [ ] Choose **Media**: music stays full quality, the AirPods "Headset" mic is **Disabled**, *Sound settings → Input* shows the mic you had before AirDops, and noise suppression is not running (no Input Level meter).
+- [ ] Choose **Game** and turn on **Spatial Sound**: *Settings → Sound → AirPods → Spatial audio* shows **Windows Sonic for Headphones**. Switch to Media or Call, or Quit: it goes back to what it was.
 
 ## 6. Call Mode
 - [ ] Choose **Call Mode**: the pill slides over, the AirPods mic is re-enabled and becomes the default input. Audio drops to call quality while the mic is in use, which is expected.
-- [ ] Back to **Game Mode**: the AirPods mic is disabled again.
+- [ ] Back to **Game** or **Media**: the AirPods mic is disabled again.
 
 ## 6b. Speed (optional)
 - [ ] Quit AirDops, then run `AirDops.exe --bench %TEMP%\airdops-bench.txt` from the install folder (`%LOCALAPPDATA%\Programs\AirDops`). It runs for about 45 seconds and writes startup time, CPU and memory to that file. Share it to compare with the numbers in the README.
 
 ## 7. Undo
-- [ ] **Quit**: the AirPods mic is re-enabled, your normal mic is the default again, and ducking is back to what it was.
+- [ ] **Quit**: the AirPods mic is re-enabled, your normal mic is the default again, and ducking and spatial sound are back to what they were.
 - [ ] **Open at Login**: turn it on, sign out and back in, and AirDops starts quietly in the tray.
 - [ ] Uninstall from *Settings → Apps*: Windows audio is put back, and the login item and app files are removed.

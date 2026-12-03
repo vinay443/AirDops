@@ -14,7 +14,7 @@ def test_settings_validation():
             "auto_pause": 1,  # int is not bool -> default kept
         }
     )
-    assert s.mode == "game"
+    assert s.mode == "media"  # unknown -> the new default
     assert s.noise_suppression is True
     assert s.low_battery_percent == 5
     assert s.mic_gain_db == 6.0

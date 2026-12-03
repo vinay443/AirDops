@@ -10,7 +10,7 @@ endpoint:
   endpoint and a "Headset (AirPods Pro)" capture endpoint. The moment any app
   opens that capture endpoint, Windows drops the whole link to HFP.
 
-So in Game mode we: play through the AirPods render endpoint that is not the
+So in Media and Game mode we: play through the AirPods render endpoint that is not the
 hands-free one, record from another microphone, and *disable* every AirPods
 capture endpoint (and the separate hands-free render endpoint, if present)
 so no game or chat app can drag the AirPods into HFP.
@@ -29,8 +29,10 @@ STATE_DISABLED = 0x2
 STATE_NOTPRESENT = 0x4
 STATE_UNPLUGGED = 0x8
 
+MEDIA = "media"
 GAME = "game"
 CALL = "call"
+MODES = (MEDIA, GAME, CALL)  # the order the hotkey cycles through
 
 _BUILTIN_MIC_HINTS = (
     "microphone array",
@@ -67,7 +69,7 @@ class Plan:
     render_id: Optional[str] = None  # where game audio goes
     handsfree_render_id: Optional[str] = None
     airpods_capture_ids: list[str] = field(default_factory=list)
-    to_disable: list[str] = field(default_factory=list)  # game mode
+    to_disable: list[str] = field(default_factory=list)  # media and game mode
     mic_id: Optional[str] = None  # laptop/other mic for game mode
     mic_name: str = ""
     cable_render_id: Optional[str] = None

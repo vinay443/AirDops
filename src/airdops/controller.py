@@ -1,4 +1,13 @@
-"""The audio controller: applies Game / Call mode when the AirPods come and go.
+"""The audio controller: applies Media / Game / Call mode when the AirPods come and go.
+
+* Media: AirPods stay in A2DP (hands-free mic disabled), nothing else runs, and
+  the default mic is whatever it was before AirDops touched it.
+* Game:  A2DP + laptop mic (optionally through RNNoise into VB-Cable), no
+  ducking, and optionally Windows Sonic spatial sound on the AirPods.
+* Call:  AirPods mic enabled (Windows drops to call quality while it's in use).
+
+On Windows the A2DP stream is the same AAC stream in Media and Game mode; the
+difference is what AirDops runs around it.
 
 All Windows calls go through small injectable backends so the logic can be
 unit tested on any OS with fakes (see tests/test_controller.py).
@@ -12,7 +21,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional, Protocol, Sequence
 
 from .audio import router
-from .audio.router import CALL, CAPTURE, GAME, RENDER, Endpoint, Plan
+from .audio.router import CALL, CAPTURE, GAME, MEDIA, MODES, RENDER, Endpoint, Plan
 from .config import Settings, State
 
 log = logging.getLogger(__name__)
@@ -21,6 +30,14 @@ ROLE_CONSOLE, ROLE_MULTIMEDIA, ROLE_COMMUNICATIONS = 0, 1, 2
 ALL_ROLES = (ROLE_CONSOLE, ROLE_MULTIMEDIA, ROLE_COMMUNICATIONS)
 NON_COMM_ROLES = (ROLE_CONSOLE, ROLE_MULTIMEDIA)
 DUCKING_DO_NOTHING = 3
+
+SPATIAL_OFF = "{00000000-0000-0000-0000-000000000000}"
+WINDOWS_SONIC = "{B53D940C-B846-4831-9F76-D102B9B725A0}"
+
+# Status.spatial values
+SPATIAL_ON = "on"
+SPATIAL_UNSUPPORTED = "unsupported"
+SPATIAL_DENIED = "denied"
 
 
 class AudioBackend(Protocol):
@@ -33,6 +50,11 @@ class AudioBackend(Protocol):
 class DuckingBackend(Protocol):
     def read(self) -> tuple[bool, Optional[int]]: ...
     def write(self, value: Optional[int]) -> bool: ...
+
+
+class SpatialBackend(Protocol):
+    def get(self, endpoint_id: str) -> Optional[str]: ...  # format GUID, or None if unsupported
+    def set(self, endpoint_id: str, fmt: str) -> bool: ...
 
 
 class Pipeline(Protocol):
@@ -49,11 +71,12 @@ class Pipeline(Protocol):
 class Status:
     connected: bool = False
     device_name: str = ""
-    mode: str = GAME
+    mode: str = MEDIA
     mic_name: str = ""
     noise_suppression_active: bool = False
     hfp_blocked: bool = False
     note: str = ""  # one-line hint for the tray menu
+    spatial: str = ""  # "", "on", "unsupported", "denied"
 
 
 class Controller:
@@ -66,6 +89,7 @@ class Controller:
         pipeline_factory: Optional[Callable[[str, str, bool, float], Pipeline]],
         save_state: Callable[[State], None],
         notify: Callable[[str, str], None] = lambda title, msg: None,
+        spatial: Optional[SpatialBackend] = None,
     ) -> None:
         self.settings = settings
         self.state = state
@@ -74,6 +98,8 @@ class Controller:
         self.pipeline_factory = pipeline_factory
         self._save_state = save_state
         self.notify = notify
+        self.spatial = spatial
+        self._spatial_checked: Optional[str] = None  # endpoint already probed this connection
         self.status = Status(mode=settings.mode)
         self.plan = Plan()
         self.endpoints: list[Endpoint] = []
@@ -139,6 +165,52 @@ class Controller:
                 self.state.ducking_changed = False
                 self.state.ducking_original = None
                 self._persist()
+
+    # -------------------------------------------------------------- spatial
+    def _set_spatial(self, plan: Plan, on: bool) -> None:
+        """Windows Sonic on the AirPods while in Game mode; put back what was there otherwise."""
+        if self.spatial is None:
+            return
+        if not on:
+            self._restore_spatial()
+            if self.status.spatial == SPATIAL_ON:
+                self.status.spatial = ""
+            return
+        eid = plan.render_id
+        if not eid:
+            return
+        if self.state.spatial_changed and self.state.spatial_endpoint == eid:
+            self.status.spatial = SPATIAL_ON
+            return
+        if self._spatial_checked == eid:
+            return  # already tried (unsupported or refused); don't retry every tick
+        self._spatial_checked = eid
+        current = self.spatial.get(eid)
+        if current is None:
+            self.status.spatial = SPATIAL_UNSUPPORTED
+            return
+        if current.upper() == WINDOWS_SONIC:
+            self.status.spatial = SPATIAL_ON  # the user already uses it; nothing to undo
+            return
+        if self.spatial.set(eid, WINDOWS_SONIC):
+            self.state.spatial_changed = True
+            self.state.spatial_endpoint = eid
+            self.state.spatial_original = current
+            self._persist()
+            self.status.spatial = SPATIAL_ON
+            log.info("turned on Windows Sonic for the AirPods")
+        else:
+            self.status.spatial = SPATIAL_DENIED
+
+    def _restore_spatial(self) -> None:
+        if self.spatial is None or not self.state.spatial_changed or not self.state.spatial_endpoint:
+            return
+        if self.spatial.set(self.state.spatial_endpoint, self.state.spatial_original or SPATIAL_OFF):
+            self.state.spatial_changed = False
+            self.state.spatial_endpoint = None
+            self.state.spatial_original = None
+            self._persist()
+            log.info("restored the AirPods' spatial sound setting")
 
     # ---------------------------------------------------------- endpoints
     def _disable(self, ids: Sequence[str], endpoints: Sequence[Endpoint]) -> bool:
@@ -211,14 +283,7 @@ class Controller:
 
     # ---------------------------------------------------------------- modes
     def _apply_game(self, plan: Plan, endpoints: Sequence[Endpoint], first: bool) -> None:
-        blocked = self._disable(plan.to_disable, endpoints)
-        if not blocked and not self._warned_disable_failed:
-            self._warned_disable_failed = True
-            self.notify(
-                "Couldn't fully block the AirPods mic",
-                "Windows refused to disable the hands-free device. Run AirDops as administrator once, or see the README.",
-            )
-        self.status.hfp_blocked = blocked and bool(plan.to_disable)
+        self._block_handsfree(plan, endpoints)
 
         if first and plan.render_id:
             self.audio.set_default(plan.render_id, ALL_ROLES)
@@ -233,12 +298,43 @@ class Controller:
         if not plan.mic_id:
             self.status.note = "No other microphone found"
         self._set_ducking(self.settings.prevent_ducking)
+        self._set_spatial(plan, self.settings.spatial_sound)
+
+    def _block_handsfree(self, plan: Plan, endpoints: Sequence[Endpoint]) -> None:
+        blocked = self._disable(plan.to_disable, endpoints)
+        if not blocked and not self._warned_disable_failed:
+            self._warned_disable_failed = True
+            self.notify(
+                "Couldn't fully block the AirPods mic",
+                "Windows refused to disable the hands-free device. Run AirDops as administrator once, or see the README.",
+            )
+        self.status.hfp_blocked = blocked and bool(plan.to_disable)
+
+    def _apply_media(self, plan: Plan, endpoints: Sequence[Endpoint], first: bool) -> None:
+        """Best quality and nothing extra: A2DP, no pipeline, no routing, no tweaks."""
+        self._stop_pipeline()
+        self._block_handsfree(plan, endpoints)
+        if first and plan.render_id:
+            self.audio.set_default(plan.render_id, ALL_ROLES)
+        if first:
+            # Give the default mic back to whatever it was before AirDops (or the
+            # AirPods connecting) changed it.
+            self._put_back_capture(endpoints)
+        elif self._we_set_capture is not None:
+            self._restore_capture_default(endpoints)
+        self._force_capture = False
+        current = self.audio.get_default(CAPTURE, ROLE_CONSOLE)
+        names = {e.id: e.name for e in endpoints}
+        self.status.mic_name = router.short_name(names.get(current or "", ""))
+        self._set_ducking(False)
+        self._set_spatial(plan, False)
 
     def _apply_call(self, plan: Plan, endpoints: Sequence[Endpoint], first: bool) -> bool:
         """Returns False when it must run again next tick (endpoints just re-enabled)."""
         self._stop_pipeline()
         self.status.hfp_blocked = False
         self._set_ducking(False)
+        self._set_spatial(plan, False)
         self.status.mic_name = plan.device_name
         if self.state.disabled_endpoints:
             self._reenable_all()
@@ -269,10 +365,24 @@ class Controller:
             self.audio.set_default(saved_comm, (ROLE_COMMUNICATIONS,))
         self._we_set_capture = None
 
+    def _put_back_capture(self, endpoints: Sequence[Endpoint]) -> None:
+        active = {e.id for e in endpoints if e.active}
+        saved = self.state.saved_defaults.get("capture")
+        if saved and saved in active:
+            saved_comm = self.state.saved_defaults.get("capture_comm", saved)
+            self.audio.set_default(saved, NON_COMM_ROLES)
+            self.audio.set_default(saved_comm if saved_comm in active else saved, (ROLE_COMMUNICATIONS,))
+            self._we_set_capture = None
+        else:
+            self._restore_capture_default(endpoints)
+
     def _on_disconnect(self, endpoints: Sequence[Endpoint]) -> None:
         self._stop_pipeline()
         self._restore_capture_default(endpoints)
         self._set_ducking(False)
+        self._restore_spatial()
+        self._spatial_checked = None
+        self.status.spatial = ""
         self._applied_mode = None
         self.status.hfp_blocked = False
 
@@ -310,8 +420,10 @@ class Controller:
             done = True
             if self.settings.mode == CALL:
                 done = self._apply_call(plan, endpoints, first)
-            else:
+            elif self.settings.mode == GAME:
                 self._apply_game(plan, endpoints, first)
+            else:
+                self._apply_media(plan, endpoints, first)
             self._applied_mode = self.settings.mode if done else None
             self._was_connected = True
             return self.status
@@ -330,12 +442,13 @@ class Controller:
 
     def set_mode(self, mode: str) -> None:
         with self._lock:
-            self.settings.mode = mode if mode in (GAME, CALL) else GAME
+            self.settings.mode = mode if mode in MODES else MEDIA
 
     def settings_changed(self) -> None:
         """Re-apply after a toggle (noise suppression, ducking...)."""
         with self._lock:
             self._ns_failed_for = None
+            self._spatial_checked = None
             if not self.settings.prevent_ducking:
                 self._set_ducking(False)
             # Re-pick the default mic on the next tick, but don't touch the
@@ -353,6 +466,9 @@ class Controller:
             self._reenable_all()
             self._restore_capture_default(endpoints)
             self._set_ducking(False)
+            self._restore_spatial()
+            self._spatial_checked = None
+            self.status.spatial = ""
             self._applied_mode = None
             self._was_connected = False
             log.info("restored Windows audio settings")

@@ -27,7 +27,7 @@ class Recorder:
 
 def test_renders_every_screen(app, tmp_path):
     paths = render_all(tmp_path)
-    assert len(paths) == 10
+    assert len(paths) == 12
     for p in paths:
         assert p.stat().st_size > 5000
 
@@ -51,9 +51,11 @@ def test_panel_reflects_state_and_sends_actions(app):
     panel.sw_gate.click()  # user flips a switch
     assert ("set_setting", "voice_gate", True) in rec.calls
 
-    panel.mode.set_index(1, animate=False)
-    panel.mode.changed.emit(1)
+    panel.mode.set_index(2, animate=False)
+    panel.mode.changed.emit(2)
     assert ("set_mode", "call") in rec.calls
+    panel.mode.changed.emit(0)
+    assert ("set_mode", "media") in rec.calls
 
     panel.set_state(DISCONNECTED)
     assert panel.hint.isVisibleTo(panel) and not panel.batteries.isVisibleTo(panel)
@@ -243,3 +245,84 @@ def test_window_pos_file_is_validated(tmp_path, monkeypatch):
     assert config.load_window_pos() is None
     config.save_window_pos(10, -20)
     assert config.load_window_pos() == (10, -20)
+
+
+def test_case_last_seen_is_dimmed_with_age(app):
+    from dataclasses import replace
+
+    from airdops.ui.panel import Panel
+
+    panel = Panel(Recorder())
+    panel.set_state(replace(CONNECTED, case=60, case_charging=False, case_seen="12 min ago"))
+    t = panel.t_case
+    assert t.level == 60 and t.stale and t.seen == "12 min ago"
+    assert t.height() == t.HEIGHT_SEEN
+    assert "last seen 12 min ago" in t.accessibleName()
+    panel.set_state(replace(CONNECTED, case=70, case_seen=""))  # live again
+    assert not t.stale and t.height() == t.HEIGHT
+
+
+def test_core_case_view_prefers_memory_over_unknown(tmp_path, monkeypatch):
+    from airdops.ble.advert import parse_proximity
+    from airdops.ble.casecache import CaseCache
+    from airdops.core import Core
+
+    from test_advert import LEFT_IN_CASE, RIGHT_IN_EAR
+
+    now = [1_800_000_000.0]
+    core = Core.__new__(Core)
+    core.case = CaseCache(dict, lambda d: None, lambda: now[0])
+    core.case.update(parse_proximity(LEFT_IN_CASE))
+    ear = parse_proximity(RIGHT_IN_EAR)
+    assert core._case_view(ear) == (80, False, "")
+    now[0] += 30 * 60
+    assert core._case_view(ear) == (80, False, "30 min ago")
+
+
+def test_three_modes_captions_and_spatial_row(app):
+    from dataclasses import replace
+
+    from airdops.ui.panel import Panel
+
+    panel = Panel(Recorder())
+    media = replace(CONNECTED, mode="media", ns_active=False)
+    panel.set_state(media)
+    assert panel.mode.index == 0 and "Media Mode" in panel.status.text()
+    assert not panel.row_ns.isEnabled() and not panel.row_mic.isEnabled()
+    assert "Best sound" in panel.mode_caption.text()
+    panel.set_state(replace(CONNECTED, mode="game", spatial_sound=True, spatial="on"))
+    assert panel.mode.index == 1 and panel.sw_spatial.isChecked()
+    assert "Windows Sonic" in panel.row_spatial.subtitle.text()
+    assert "Spatial sound is on" in panel.mode_caption.text()
+    panel.set_state(replace(CONNECTED, mode="game", spatial_sound=True, spatial="denied"))
+    assert panel.spatial_link.isVisibleTo(panel)
+    panel.set_state(replace(CONNECTED, mode="game", spatial="unsupported"))
+    assert not panel.row_spatial.isEnabled()
+    panel.set_state(replace(CALL))
+    assert panel.mode.index == 2
+
+
+def test_hotkey_cycles_media_game_call():
+    from airdops.core import Core
+
+    class S:
+        mode = "media"
+
+    core = Core.__new__(Core)
+    core.settings = S()
+    seen = []
+    core.set_mode = lambda m: (seen.append(m), setattr(S, "mode", m))
+    assert [core.cycle_mode() for _ in range(4)] == ["game", "call", "media", "game"]
+
+
+def test_panel_content_never_wider_than_the_window(app):
+    from dataclasses import replace
+
+    from airdops.ui.panel import CARD_W, Panel
+    from airdops.ui.preview import MEDIA
+
+    panel = Panel(Recorder())
+    scrollbar = 8
+    for st in (CONNECTED, MEDIA, CALL, DISCONNECTED, replace(CONNECTED, spatial="denied", battery_known=False)):
+        panel.set_state(st)
+        assert panel.content.minimumSizeHint().width() <= CARD_W - scrollbar, st.mode

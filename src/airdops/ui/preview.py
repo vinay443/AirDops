@@ -30,6 +30,24 @@ CONNECTED = ViewState(
     cable_installed=True,
     ns_active=True,
     hfp_blocked=True,
+    spatial_sound=True,
+    spatial="on",
+    version=VERSION,
+)
+MEDIA = ViewState(
+    connected=True,
+    name="AirPods Pro 2",
+    mode="media",
+    battery_known=True,
+    left=90,
+    right=90,
+    case=80,
+    case_seen="12 min ago",
+    left_in_ear=True,
+    right_in_ear=True,
+    mic_name="Microphone Array",
+    cable_installed=True,
+    hfp_blocked=True,
     version=VERSION,
 )
 DISCONNECTED = ViewState(connected=False, name="AirPods", cable_installed=False, version=VERSION)
@@ -40,7 +58,8 @@ CALL = ViewState(
     battery_known=True,
     left=15,
     right=9,
-    case=None,
+    case=60,
+    case_seen="2 h ago",
     mic_name="AirPods Pro 2 mic",
     cable_installed=True,
     version=VERSION,
@@ -65,7 +84,7 @@ def render_all(out: Path) -> list[Path]:
     paths = []
     for pal, tag in ((theme.LIGHT, "light"), (theme.DARK, "dark")):
         widgets.set_palette(pal)
-        for st, name in ((CONNECTED, "connected"), (DISCONNECTED, "disconnected"), (CALL, "call")):
+        for st, name in ((MEDIA, "media"), (CONNECTED, "connected"), (DISCONNECTED, "disconnected"), (CALL, "call")):
             panel = Panel(_NoActions())
             panel.set_state(st)
             panel._fit(4000)

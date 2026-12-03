@@ -6,7 +6,7 @@ AirDops bundles or depends on the following open-source components.
 |---|---|---|
 | [RNNoise](https://github.com/xiph/rnnoise) (Xiph.Org Foundation, Jean-Marc Valin, and the Opus DNN code it includes) | BSD-3-Clause (bundled as `rnnoise-COPYING.txt`) | Neural noise suppression. `rnnoise.dll` is built from pinned Xiph source and model by `scripts/build_rnnoise.py`. |
 | [bleak](https://github.com/hbldh/bleak) | MIT | Bluetooth LE scanning |
-| [pywinrt](https://github.com/pywinrt/pywinrt) (`winrt-*`) | MIT | Windows Runtime (media sessions, Bluetooth) |
+| [pywinrt](https://github.com/pywinrt/pywinrt) (`winrt-*`) | MIT | Windows Runtime (media sessions, Bluetooth, spatial sound) |
 | [pycaw](https://github.com/AndreMiras/pycaw) | MIT | Windows Core Audio interfaces |
 | [comtypes](https://github.com/enthought/comtypes) | MIT | COM support |
 | [psutil](https://github.com/giampaolo/psutil) | BSD-3-Clause | Install-time dependency of pycaw (not bundled) |

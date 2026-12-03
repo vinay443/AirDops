@@ -3,6 +3,7 @@
 * settings.json  (%APPDATA%\\AirDops)       - user preferences
 * state.json     (%LOCALAPPDATA%\\AirDops)  - what we changed, so it can be undone
                                              even after a crash
+* case.json      (%LOCALAPPDATA%\\AirDops)  - last known case battery level
 * logs\\          (%LOCALAPPDATA%\\AirDops)  - rotating log, device names only
 
 Nothing here is ever sent anywhere: AirDops makes no network connections.
@@ -45,8 +46,10 @@ def log_dir() -> Path:
 class Settings:
     # Substrings that identify your AirPods in Windows sound device names.
     device_keywords: list[str] = field(default_factory=lambda: ["AirPods"])
-    # "game": full-quality AirPods sound + other mic.  "call": use AirPods mic.
-    mode: str = "game"
+    # "media": best sound, AirPods mic off, nothing else runs (default for new installs).
+    # "game": full-quality sound + laptop mic (+ noise suppression, spatial sound).
+    # "call": use the AirPods mic (call quality).
+    mode: str = "media"
     # Substring of the mic to use in game mode. Empty = pick the built-in mic.
     preferred_mic: str = ""
     # AI noise suppression on the laptop mic (needs the free VB-Cable driver).
@@ -59,8 +62,10 @@ class Settings:
     auto_pause: bool = True
     # "one" = pause when either bud is removed (like a Mac), "both" = only when both are.
     auto_pause_trigger: str = "one"
-    # Stop Windows from turning game audio down while voice chat is open.
+    # Game mode: stop Windows from turning game audio down while voice chat is open.
     prevent_ducking: bool = True
+    # Game mode: turn on Windows Sonic spatial sound for the AirPods (undone outside Game mode).
+    spatial_sound: bool = False
     # Battery level from the AirPods' Bluetooth LE broadcast.
     battery_monitor: bool = True
     battery_notifications: bool = True
@@ -68,7 +73,7 @@ class Settings:
     # Ignore AirPods broadcasts weaker than this (filters out other people's AirPods).
     ble_min_rssi: int = -70
     poll_seconds: float = 2.0
-    # Global shortcut that flips Game/Call mode ("" disables it).
+    # Global shortcut that cycles Media -> Game -> Call ("" disables it).
     hotkey: str = "Ctrl+Alt+M"
     # The welcome sheet has been shown.
     onboarded: bool = False
@@ -87,8 +92,8 @@ class Settings:
             if isinstance(value, expected) and not (expected is int and isinstance(value, bool)):
                 values[name] = value
         s = cls(**values)
-        if s.mode not in ("game", "call"):
-            s.mode = "game"
+        if s.mode not in ("media", "game", "call"):
+            s.mode = "media"
         if s.auto_pause_trigger not in ("one", "both"):
             s.auto_pause_trigger = "one"
         s.device_keywords = [k for k in s.device_keywords if isinstance(k, str) and k.strip()] or ["AirPods"]
@@ -108,6 +113,10 @@ class State:
     # Original UserDuckingPreference (None = value did not exist)
     ducking_changed: bool = False
     ducking_original: Optional[int] = None
+    # Spatial sound format AirDops replaced on an endpoint (Windows Sonic in Game mode).
+    spatial_changed: bool = False
+    spatial_endpoint: Optional[str] = None
+    spatial_original: Optional[str] = None
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "State":
@@ -121,6 +130,9 @@ class State:
         s.ducking_changed = bool(raw.get("ducking_changed", False))
         orig = raw.get("ducking_original")
         s.ducking_original = orig if isinstance(orig, int) and not isinstance(orig, bool) else None
+        ep, sp = raw.get("spatial_endpoint"), raw.get("spatial_original")
+        if bool(raw.get("spatial_changed", False)) and isinstance(ep, str) and isinstance(sp, str):
+            s.spatial_changed, s.spatial_endpoint, s.spatial_original = True, ep, sp
         return s
 
 
@@ -192,6 +204,20 @@ def save_window_pos(x: int, y: int) -> None:
             _write_json(window_path(), {"x": int(x), "y": int(y)})
     except OSError:
         pass
+
+
+def case_path() -> Path:
+    return data_dir() / "case.json"
+
+
+def load_case() -> dict[str, Any]:
+    """Last known case battery (see ble/casecache.py)."""
+    return _read_json(case_path())
+
+
+def save_case(data: dict[str, Any]) -> None:
+    with _lock:
+        _write_json(case_path(), data)
 
 
 def load_state() -> State:

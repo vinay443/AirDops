@@ -84,6 +84,38 @@ def build_report(ble_seconds: float = 8.0) -> str:
     _section(lines, "Communications ducking")
     _guard(lines, ducking_section)
 
+    def spatial_section() -> None:
+        from .audio.spatial import WinSpatial
+
+        state = config.load_state()
+        p = build_plan(eps, settings.device_keywords, settings.preferred_mic, state.saved_defaults.get("capture"))
+        if not p.render_id:
+            lines.append("  AirPods not connected")
+        else:
+            fmt = WinSpatial().get(p.render_id)
+            label = {None: "not supported", "{00000000-0000-0000-0000-000000000000}": "off"}.get(fmt, fmt)
+            if fmt == "{B53D940C-B846-4831-9F76-D102B9B725A0}":
+                label = "Windows Sonic"
+            lines.append(f"  AirPods spatial sound: {label}")
+        lines.append(f"  Spatial Sound setting (Game mode): {settings.spatial_sound}; changed by AirDops: {state.spatial_changed}")
+
+    _section(lines, "Spatial sound")
+    _guard(lines, spatial_section)
+
+    def case_section() -> None:
+        import time as _time
+
+        from .ble.casecache import CaseReading, age_text
+
+        r = CaseReading.from_dict(config.load_case())
+        if r is None:
+            lines.append("  no case level remembered yet (put a bud in the open case)")
+        else:
+            lines.append(f"  last case level: {r.level}%{' charging' if r.charging else ''}, {age_text(_time.time() - r.seen)}")
+
+    _section(lines, "Case battery memory")
+    _guard(lines, case_section)
+
     def denoise_section() -> None:
         from .denoise import rnnoise
 
@@ -123,7 +155,8 @@ def build_report(ble_seconds: float = 8.0) -> str:
                 return
             seen.append(
                 f"  rssi={adv.rssi:4} {status.model_name}: L={status.left_battery} R={status.right_battery} "
-                f"case={status.case_battery} inEar=L{int(status.left_in_ear)}/R{int(status.right_in_ear)}"
+                f"case={status.case_battery} inEar=L{int(status.left_in_ear)}/R{int(status.right_in_ear)} "
+                f"inCase=L{int(status.left_in_case)}/R{int(status.right_in_case)}"
             )
 
         async def scan() -> None:
@@ -196,9 +229,11 @@ def self_test(out_path: str) -> int:
         import pycaw  # noqa: F401
         import sounddevice  # noqa: F401
         from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager  # noqa: F401
+        from winrt.windows.media.audio import SpatialAudioDeviceConfiguration  # noqa: F401
 
         from . import controller, core, instance, media  # noqa: F401
-        from .ble import scanner  # noqa: F401
+        from .audio import spatial  # noqa: F401
+        from .ble import casecache, scanner  # noqa: F401
         from .denoise import pipeline  # noqa: F401
         from .ui import panel, shell, toast  # noqa: F401
 

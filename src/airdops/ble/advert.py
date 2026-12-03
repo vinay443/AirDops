@@ -16,7 +16,8 @@ Byte layout (after the 2-byte company id, which bleak strips for us):
     2      prefix / pairing flag
     3..4   model id (big-endian, e.g. 0x1420 = AirPods Pro 2)
     5      status: bit1 this bud in ear, bit2 both in case,
-                   bit3 other bud in ear, bit5 broadcasting bud is the LEFT one
+                   bit3 other bud in ear, bit5 broadcasting bud is the LEFT one,
+                   bit6 broadcasting bud is in the case
     6      battery: low nibble = broadcasting bud, high nibble = other bud
     7      low nibble = case battery,
            high nibble flags: bit0 this bud charging, bit1 other bud charging,
@@ -26,6 +27,16 @@ Byte layout (after the 2-byte company id, which bleak strips for us):
     10..   encrypted payload (ignored)
 
 Battery nibbles are 0-10 (x10 = percent); 15 means "unknown / not present".
+
+Both buds advertise in turn. Only a bud that sits in the case knows the case
+level: the bud in your ear reports the case as 15. And while the broadcasting
+bud is in the case, the two in-ear bits are swapped (bit1 is then the other
+bud). Captured from AirPods Pro 2 with the left bud in the open case:
+
+    left (in case):  07 19 01 24 20 73 99 98 31 00   case 8 = 80%, left charging
+    right (in ear):  07 19 01 24 20 13 99 af 11 00   case 15 = unknown
+
+So callers must keep the last valid case level (see ``ble/casecache.py``).
 """
 
 from __future__ import annotations
@@ -69,6 +80,9 @@ class PodsStatus:
     left_in_ear: bool
     right_in_ear: bool
     single_unit: bool = False
+    # Only known for the bud that sent this packet; the other bud reads False.
+    left_in_case: bool = False
+    right_in_case: bool = False
 
     @property
     def lowest_bud_battery(self) -> Optional[int]:
@@ -102,8 +116,12 @@ def parse_proximity(data: bytes) -> Optional[PodsStatus]:
     flags_case = data[7]
 
     left_broadcasting = bool(status & 0x20)
+    this_in_case = bool(status & 0x40)
     this_in_ear = bool(status & 0x02)
     other_in_ear = bool(status & 0x08)
+    if this_in_case:
+        # The in-ear bits are mirrored while the broadcasting bud is in the case.
+        this_in_ear, other_in_ear = other_in_ear, this_in_ear
 
     this_batt = _battery(batt & 0x0F)
     other_batt = _battery((batt >> 4) & 0x0F)
@@ -118,7 +136,9 @@ def parse_proximity(data: bytes) -> Optional[PodsStatus]:
         left_b, right_b = this_batt, other_batt
         left_c, right_c = this_charging, other_charging
         left_e, right_e = this_in_ear, other_in_ear
+        left_in_case, right_in_case = this_in_case, False
     else:
+        left_in_case, right_in_case = False, this_in_case
         left_b, right_b = other_batt, this_batt
         left_c, right_c = other_charging, this_charging
         left_e, right_e = other_in_ear, this_in_ear
@@ -143,6 +163,8 @@ def parse_proximity(data: bytes) -> Optional[PodsStatus]:
         left_in_ear=left_e,
         right_in_ear=right_e,
         single_unit=single,
+        left_in_case=left_in_case and not single,
+        right_in_case=right_in_case and not single,
     )
 
 

@@ -76,7 +76,7 @@ def _c(hex_rgb: str, alpha: float = 1.0) -> QColor:
 
 LIGHT = Palette(
     dark=False,
-    window=_c("#F2F2F7", 0.97),
+    window=_c("#F2F2F7"),  # opaque: AirDops never lets the desktop show through
     border=_c("#000000", 0.10),
     group=_c("#FFFFFF"),
     separator=_c("#3C3C43", 0.18),
@@ -97,7 +97,7 @@ LIGHT = Palette(
 
 DARK = Palette(
     dark=True,
-    window=_c("#1C1C1E", 0.97),
+    window=_c("#1C1C1E"),
     border=_c("#FFFFFF", 0.12),
     group=_c("#2C2C2E"),
     separator=_c("#545458", 0.55),

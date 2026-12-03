@@ -237,14 +237,35 @@ class BatteryTile(QWidget):
         self.caption = caption
         self.level: Optional[int] = None
         self.charging = False
-        self.setFixedSize(92, 108)
+        self.seen = ""  # "" = live; else "12 min ago" and the ring is drawn dimmer
+        self.setFixedSize(92, self.HEIGHT)
         self._f_pct = theme.font(15, QFont.Weight.DemiBold)
         self._f_cap = theme.font(11.5, QFont.Weight.Medium)
+        self._f_seen = theme.font(10.5)
 
-    def set_value(self, level: Optional[int], charging: bool) -> None:
-        if (level, charging) != (self.level, self.charging):
-            self.level, self.charging = level, charging
+    HEIGHT = 108
+    HEIGHT_SEEN = 122
+
+    @property
+    def stale(self) -> bool:
+        return bool(self.seen) and self.level is not None
+
+    def set_value(self, level: Optional[int], charging: bool, seen: str = "") -> None:
+        if (level, charging, seen) != (self.level, self.charging, self.seen):
+            self.level, self.charging, self.seen = level, charging, seen
+            h = self.HEIGHT_SEEN if self.stale else self.HEIGHT
+            if self.height() != h:
+                self.setFixedHeight(h)
+            self.setAccessibleName(self.accessible_text())
             self.update()
+
+    def accessible_text(self) -> str:
+        text = f"{self.caption} {self.level}%" if self.level is not None else f"{self.caption} unknown"
+        if self.charging:
+            text += ", charging"
+        if self.stale:
+            text += f", last seen {self.seen}"
+        return text
 
     def paintEvent(self, event) -> None:  # noqa: N802
         pal = P()
@@ -257,14 +278,18 @@ class BatteryTile(QWidget):
         p.setPen(QPen(pal.fill_strong, stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(inner)
-        color = theme.battery_color(pal, self.level, self.charging)
+        color = QColor(theme.battery_color(pal, self.level, self.charging))
+        stale = self.stale
+        if stale:
+            # Last known level: same ring, blended into the track so it reads as "old".
+            color = mix(color, pal.fill_strong, 0.55)
         if self.level is not None:
             span = -int(360 * 16 * max(0.02, self.level / 100.0))
             p.setPen(QPen(color, stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(inner, 90 * 16, span)
 
         glyph_color = QColor(pal.label)
-        if self.level is None:
+        if self.level is None or stale:
             glyph_color = QColor(pal.tertiary)
         c = ring.center()
         if self.kind in ("left", "right", "single"):
@@ -277,7 +302,10 @@ class BatteryTile(QWidget):
         # percentage (+ bolt)
         text = f"{self.level}%" if self.level is not None else "–"
         p.setFont(self._f_pct)
-        p.setPen(pal.label if self.level is not None else pal.tertiary)
+        if self.level is None:
+            p.setPen(pal.tertiary)
+        else:
+            p.setPen(pal.secondary if stale else pal.label)
         fm = QFontMetricsF(self._f_pct)
         tw = fm.horizontalAdvance(text)
         bolt_w = 9 if self.charging else 0
@@ -285,10 +313,16 @@ class BatteryTile(QWidget):
         y_text = ring.bottom() + 8
         p.drawText(QRectF(x0, y_text, tw + 2, fm.height()), Qt.AlignmentFlag.AlignLeft, text)
         if self.charging:
-            draw_bolt(p, QRectF(x0 + tw + 2, y_text + 3, 8, fm.height() - 6), pal.green)
+            bolt = mix(pal.green, pal.fill_strong, 0.55) if stale else pal.green
+            draw_bolt(p, QRectF(x0 + tw + 2, y_text + 3, 8, fm.height() - 6), bolt)
         p.setFont(self._f_cap)
         p.setPen(pal.secondary)
-        p.drawText(QRectF(0, y_text + fm.height(), self.width(), 16), Qt.AlignmentFlag.AlignHCenter, self.caption)
+        y_cap = y_text + fm.height()
+        p.drawText(QRectF(0, y_cap, self.width(), 16), Qt.AlignmentFlag.AlignHCenter, self.caption)
+        if stale:
+            p.setFont(self._f_seen)
+            p.setPen(pal.tertiary)
+            p.drawText(QRectF(0, y_cap + 15, self.width(), 14), Qt.AlignmentFlag.AlignHCenter, self.seen)
 
 
 def draw_bolt(p: QPainter, box: QRectF, color: QColor) -> None:
@@ -366,6 +400,8 @@ class Row(QWidget):
         text.setSpacing(1)
         self.title = Label(title, 13.5, QFont.Weight.Medium)
         self.subtitle = Label(subtitle, 11.5, role="secondary")
+        # Wrap instead of widening the row past the window (which would clip it).
+        self.subtitle.setWordWrap(True)
         self.subtitle.setVisible(bool(subtitle))
         text.addWidget(self.title)
         text.addWidget(self.subtitle)
