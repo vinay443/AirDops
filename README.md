@@ -136,7 +136,7 @@ ANC mode from the PC, Apple's Spatial Audio / head tracking (Windows Sonic is
 Microsoft's own virtual surround, not Apple's), automatic switching
 between Apple devices, Conversation Awareness and firmware updates. These rely
 on Apple's private protocol, which Windows' Bluetooth stack doesn't expose to
-apps.
+apps. (Tested on Windows 11: see [docs/aap-research.md](docs/aap-research.md).)
 
 ## Size and speed
 
